@@ -124,6 +124,20 @@ class TestReplicationLabSetup(unittest.TestCase):
             self.assertIn("SET GLOBAL gtid_slave_pos = ''", sql[last_write:])
 
 
+class TestSolutionsReadLikeAPersonTyping(unittest.TestCase):
+    def test_no_scripting_tricks_in_solutions(self):
+        scripting = ("$(", "<<", "set -e", "awk ", "&&", "| m-", "| mariadb")
+        offenders = [
+            f"{ex['id']}: {token}"
+            for lab in labs_data.LABS
+            for ex in lab["exercises"]
+            for token in scripting
+            # piping is the technique itself in PITR replay (8.4) and streamed backup (8.6)
+            if token in ex["solution"] and not (token.startswith("| ") and ex["id"] in ("8.4", "8.6"))
+        ]
+        self.assertEqual(offenders, [])
+
+
 @unittest.skipUnless(importlib.util.find_spec("pymysql"), "pymysql required")
 class TestBackupGrading(unittest.TestCase):
     def test_backups_prepared_by_mariadb_12_3_are_accepted(self):

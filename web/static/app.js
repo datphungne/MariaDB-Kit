@@ -314,7 +314,9 @@
         setTimeout(() => (btn.textContent = "Copy"), 1200);
       } catch (_) {}
     });
-    panel.querySelector(".btn-run-sol").addEventListener("click", () => sendToTerminal(ex.solution));
+    const runSolution = panel.querySelector(".btn-run-sol");
+    if (/<[A-Z]+>|^vim /m.test(ex.solution)) runSolution.remove(); // needs a human
+    else runSolution.addEventListener("click", () => sendToTerminal(ex.solution));
   }
 
   function renderKnowledge(ex) {

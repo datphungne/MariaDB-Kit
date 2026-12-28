@@ -31,7 +31,20 @@ LAB07 = {
             "m-rep1 -e 'SHOW REPLICA STATUS\\G' | grep -E 'Running:|Last_SQL_Err'",
             "Đọc `Last_SQL_Error`. Dòng đang gây trùng khóa là do ai ghi? So sánh `SELECT * FROM lab07_shop.orders` ở hai bên. `sql_slave_skip_counter` sẽ bỏ luôn đơn hàng thật.",
             _REPL_DOCS,
-            "m-rep1 <<'SQL'\nSTOP REPLICA;\nSET SESSION sql_log_bin = 0;\nDELETE FROM lab07_shop.orders WHERE id = 3;\nSTART REPLICA;\nSQL",
+            r"""# 1. Xem lỗi trên replica1
+m-rep1 -e 'SHOW REPLICA STATUS\G'
+
+# 2. Mở MariaDB trên replica1
+m-rep1
+
+# 3. Xóa dòng rác (id = 3) mà không ghi vào binlog
+STOP REPLICA;
+SET SESSION sql_log_bin = 0;
+DELETE FROM lab07_shop.orders WHERE id = 3;
+
+# 4. Chạy lại replication
+START REPLICA;
+exit""",
             """## Lỗi 1062 trên replica
 Replica nhận một `INSERT` mà khóa chính đã tồn tại. Nguyên nhân thường gặp: có người **ghi thẳng vào replica**.
 
@@ -48,7 +61,14 @@ Replica nhận một `INSERT` mà khóa chính đã tồn tại. Nguyên nhân t
             "Xem `information_schema.INNODB_TRX` để tìm transaction mở lâu nhất, lấy `trx_mysql_thread_id` rồi `KILL`.",
             [("KILL", "reference/sql-statements/administrative-sql-statements/kill"),
              ("InnoDB lock waits", "server-usage/storage-engines/innodb/innodb-lock-modes")],
-            "ID=$(m-pri -N -e \"SELECT ID FROM information_schema.PROCESSLIST WHERE USER='batch_job'\")\nm-pri -e \"KILL $ID; UPDATE lab07_shop.inventory SET stock = 42 WHERE sku = 'SKU-1';\"",
+            r'''# 1. Tìm phiên đang giữ lock: ghi lại ID của user batch_job
+m-pri -e 'SHOW PROCESSLIST;'
+
+# 2. Ngắt phiên đó
+m-pri -e 'KILL <ID>;'
+
+# 3. Cập nhật tồn kho
+m-pri -e "UPDATE lab07_shop.inventory SET stock = 42 WHERE sku = 'SKU-1';"''',
             """## Ai đang giữ lock?
 ```sql
 SELECT trx_mysql_thread_id, trx_started, trx_query FROM information_schema.INNODB_TRX ORDER BY trx_started;
@@ -63,7 +83,15 @@ Transaction chưa `COMMIT` vẫn giữ row lock dù trông như đang rảnh. `K
             "m-pri -e 'SHOW PROCESSLIST; SELECT @@max_connections'",
             "Sinh lệnh `KILL` hàng loạt bằng `SELECT CONCAT('KILL ', ID, ';')` từ PROCESSLIST. Giới hạn theo user nằm ở `ALTER USER ... WITH`.",
             [("ALTER USER", "reference/sql-statements/account-management-sql-statements/alter-user")],
-            "m-pri -N -e \"SELECT CONCAT('KILL ',ID,';') FROM information_schema.PROCESSLIST WHERE USER='shop_app'\" | m-pri\nm-pri -e \"ALTER USER 'shop_app'@'%' WITH MAX_USER_CONNECTIONS 10; SET GLOBAL max_connections = 200;\"",
+            r"""# 1. Xem ai đang chiếm kết nối
+m-pri -e 'SHOW PROCESSLIST;'
+
+# 2. Ngắt toàn bộ kết nối của shop_app
+m-pri -e "KILL USER 'shop_app'@'%';"
+
+# 3. Giới hạn shop_app và nâng max_connections
+m-pri -e "ALTER USER 'shop_app'@'%' WITH MAX_USER_CONNECTIONS 10;"
+m-pri -e 'SET GLOBAL max_connections = 200;'""",
             """## Too many connections
 `root` (quyền `CONNECTION ADMIN`) vẫn vào được thêm một kết nối để cứu. Xử lý theo thứ tự: cắt kết nối rác, **chặn thủ phạm** bằng `MAX_USER_CONNECTIONS`, rồi mới nâng `max_connections`. Chỉ nâng giới hạn thì rò rỉ sẽ lại làm đầy."""),
         _ex("7.4", "Server không khởi động được", 10,
@@ -72,7 +100,18 @@ Transaction chưa `COMMIT` vẫn giữ row lock dù trông như đang rảnh. `K
             "ssh-rep2 'mariadbctl status; mariadbctl log 15'",
             "Tìm dòng `[ERROR]` trong log, rồi xem các file trong `/etc/mysql/conf.d/`.",
             [("Option files", "server-management/install-and-upgrade-mariadb/configuring-mariadb/configuring-mariadb-with-option-files")],
-            "ssh-rep2 \"sed -i '/innodb_buffer_pool_sizee/d' /etc/mysql/conf.d/zz-app.cnf && mariadbctl start\"",
+            r"""# 1. Vào máy replica2
+ssh-rep2
+
+# 2. Xem log để biết lỗi
+mariadbctl log 15
+
+# 3. Xóa dòng cấu hình gõ sai
+sed -i '/innodb_buffer_pool_sizee/d' /etc/mysql/conf.d/zz-app.cnf
+
+# 4. Khởi động lại rồi thoát
+mariadbctl start
+exit""",
             _SSH + """
 
 ## Server không lên: đọc log trước
@@ -103,7 +142,11 @@ LAB08 = {
             "ssh-pri 'cat /backup/inc1/mariadb_backup_checkpoints'",
             "Tham số trỏ tới bản gốc là `--incremental-basedir`.",
             _BACKUP_DOCS,
-            "m-pri -e \"INSERT INTO lab08_shop.orders VALUES (6,'gpu')\"\nssh-pri 'mariadb-backup --backup --target-dir=/backup/inc1 --incremental-basedir=/backup/full'",
+            r"""# 1. Thêm đơn hàng số 6
+m-pri -e "INSERT INTO lab08_shop.orders VALUES (6,'gpu');"
+
+# 2. Chụp incremental dựa trên bản full
+ssh-pri 'mariadb-backup --backup --target-dir=/backup/inc1 --incremental-basedir=/backup/full'""",
             """## Incremental
 Chỉ chép các trang InnoDB thay đổi sau mốc LSN của bản trước. Trong file `checkpoints`, `from_lsn` của incremental nối tiếp `to_lsn` của bản gốc."""),
         _ex("8.3", "Prepare và gộp incremental vào full", 8,
@@ -112,7 +155,15 @@ Chỉ chép các trang InnoDB thay đổi sau mốc LSN của bản trước. Tr
             "ssh-pri 'grep -H . /backup/full/mariadb_backup_checkpoints /backup/inc1/mariadb_backup_checkpoints'",
             "Hai lệnh `--prepare`: lần đầu cho full, lần sau thêm `--incremental-dir`.",
             _BACKUP_DOCS,
-            "ssh-pri 'mariadb-backup --prepare --target-dir=/backup/full && mariadb-backup --prepare --target-dir=/backup/full --incremental-dir=/backup/inc1'",
+            r"""# 1. Vào primary
+ssh-pri
+
+# 2. Prepare bản full
+mariadb-backup --prepare --target-dir=/backup/full
+
+# 3. Gộp incremental vào bản full, rồi thoát
+mariadb-backup --prepare --target-dir=/backup/full --incremental-dir=/backup/inc1
+exit""",
             """## Prepare
 Bản backup lấy lúc server đang chạy nên chưa nhất quán. `--prepare` phát lại redo log cho nhất quán. Chưa prepare thì không được `--copy-back`."""),
         _ex("8.4", "Cứu bảng bị DROP (Point-in-Time Recovery)", 20,
@@ -163,7 +214,20 @@ Backup mang theo tọa độ GTID tại thời điểm chụp (file `mariadb_bac
             "m-pri -e \"SELECT VARIABLE_NAME, GLOBAL_VALUE, GLOBAL_VALUE_PATH FROM information_schema.SYSTEM_VARIABLES WHERE VARIABLE_NAME IN ('MAX_CONNECTIONS','LONG_QUERY_TIME')\"",
             "File đọc theo thứ tự tên, file sau ghi đè file trước, nên đặt tên bắt đầu bằng `zz-`.",
             [("Option files", "server-management/install-and-upgrade-mariadb/configuring-mariadb/configuring-mariadb-with-option-files")],
-            "ssh-pri \"printf '[mysqld]\\nmax_connections=300\\ninnodb_buffer_pool_size=256M\\nlong_query_time=0.5\\nslow_query_log=ON\\n' > /etc/mysql/conf.d/zz-tuning.cnf && mariadbctl restart\"",
+            r"""# 1. Vào primary
+ssh-pri
+
+# 2. Tạo file cấu hình: gõ 5 dòng dưới, lưu bằng :wq
+vim /etc/mysql/conf.d/zz-tuning.cnf
+#   [mysqld]
+#   max_connections=300
+#   innodb_buffer_pool_size=256M
+#   long_query_time=0.5
+#   slow_query_log=ON
+
+# 3. Restart để áp dụng rồi thoát
+mariadbctl restart
+exit""",
             """## SET GLOBAL và file cấu hình
 `SET GLOBAL` mất sau khi restart. Muốn bền phải ghi vào option file. `information_schema.SYSTEM_VARIABLES` cho biết giá trị đang dùng đến từ đâu (`GLOBAL_VALUE_ORIGIN`, `GLOBAL_VALUE_PATH`)."""),
         _ex("9.3", "Hardening: dọn tài khoản và dữ liệu nguy hiểm", 10,
@@ -173,7 +237,16 @@ Backup mang theo tọa độ GTID tại thời điểm chụp (file `mariadb_bac
             "m-pri -e 'SELECT User, Host, Super_priv, authentication_string FROM mysql.user'",
             "Nhiệm vụ tương đương `mariadb-secure-installation`, làm bằng SQL.",
             [("mariadb-secure-installation", "clients-and-utilities/deployment-tools/mariadb-secure-installation")],
-            "m-pri -e \"DROP USER ''@'%'; DROP USER 'legacy'@'%'; DROP USER 'backup_admin'@'%'; DROP DATABASE test;\"",
+            r"""# 1. Xem các tài khoản đang có
+m-pri -e 'SELECT User, Host, Super_priv, authentication_string FROM mysql.user;'
+
+# 2. Xóa tài khoản ẩn danh, không mật khẩu và thừa quyền
+m-pri -e "DROP USER ''@'%';"
+m-pri -e "DROP USER 'legacy'@'%';"
+m-pri -e "DROP USER 'backup_admin'@'%';"
+
+# 3. Xóa database test
+m-pri -e 'DROP DATABASE test;'""",
             """## Checklist sau cài đặt
 - Không có tài khoản `''@host` và tài khoản không mật khẩu.
 - Không có database `test`.
@@ -184,7 +257,14 @@ Backup mang theo tọa độ GTID tại thời điểm chụp (file `mariadb_bac
             "m-pri -e \"SHOW GRANTS FOR 'mariabackup'@'localhost'\"",
             "Truyền `--user=mariabackup --password=...` cho `mariadb-backup`.",
             _BACKUP_DOCS,
-            "m-pri -e \"CREATE USER 'mariabackup'@'localhost' IDENTIFIED BY 'BackupPass#2026'; GRANT RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR ON *.* TO 'mariabackup'@'localhost';\"\nssh-pri \"mariadb-backup --backup --target-dir=/backup/leastpriv --user=mariabackup --password='BackupPass#2026'\"",
+            r'''# 1. Tạo user backup với quyền tối thiểu
+m-pri
+CREATE USER 'mariabackup'@'localhost' IDENTIFIED BY 'BackupPass#2026';
+GRANT RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR ON *.* TO 'mariabackup'@'localhost';
+exit
+
+# 2. Backup bằng chính user đó
+ssh-pri "mariadb-backup --backup --target-dir=/backup/leastpriv --user=mariabackup --password='BackupPass#2026'"''',
             """## Least privilege cho backup
 Job backup chạy định kỳ không nên dùng `root`. Bộ quyền cơ bản: `RELOAD`, `PROCESS`, `LOCK TABLES`, `BINLOG MONITOR`."""),
     ],
@@ -203,13 +283,30 @@ LAB11 = {
             "Đội đọc báo Replica 1 thiếu đơn hàng mới nhất. Khắc phục để nó đồng bộ lại.",
             "Replica 1 replicate và `lab11_shop.orders` giống primary.",
             "m-status", "Thread nào đang hỏng, IO hay SQL? Đọc lỗi của đúng thread đó.", _REPL_DOCS,
-            "m-rep1 <<'SQL'\nSTOP REPLICA;\nCHANGE MASTER TO MASTER_PASSWORD='ReplSecret#2026';\nSTART REPLICA;\nSQL", _EXAM),
+            r"""# 1. Xem lỗi trên replica1
+m-rep1 -e 'SHOW REPLICA STATUS\G'
+
+# 2. Sửa mật khẩu replication
+m-rep1
+STOP REPLICA;
+CHANGE MASTER TO MASTER_PASSWORD='ReplSecret#2026';
+START REPLICA;
+exit""", _EXAM),
         _ex("11.2", "Ticket #2: Báo cáo trên Replica 2 ra số liệu cũ", 10,
             "Replica 2 báo IO và SQL đều `Yes` nhưng dữ liệu vẫn cũ. Tìm **tất cả** nguyên nhân và đưa nó về đồng bộ tức thời.",
             "Không còn delay hay filter, dữ liệu giống primary.",
             "m-rep2 -e 'SHOW REPLICA STATUS\\G' | grep -E 'Delay|Ignore|Running'",
             "Đọc kỹ toàn bộ `SHOW REPLICA STATUS`, không chỉ hai dòng Running. Có hơn một nguyên nhân.", _REPL_DOCS,
-            "m-rep2 <<'SQL'\nSTOP REPLICA;\nSET GLOBAL replicate_ignore_db = '';\nCHANGE MASTER TO MASTER_DELAY = 0;\nSTART REPLICA;\nSQL", _EXAM),
+            r"""# 1. Xem delay và filter trên replica2
+m-rep2 -e 'SHOW REPLICA STATUS\G'
+
+# 2. Bỏ filter và delay
+m-rep2
+STOP REPLICA;
+SET GLOBAL replicate_ignore_db = '';
+CHANGE MASTER TO MASTER_DELAY = 0;
+START REPLICA;
+exit""", _EXAM),
         _ex("11.3", "Ticket #3: Ứng dụng không ghi được đơn hàng", 8,
             "`shop_app` (mật khẩu `ShopPass#2026`) báo lỗi khi `INSERT` vào `lab11_shop.orders` trên primary. Khắc phục.",
             "`shop_app` ghi được vào primary.",
@@ -223,37 +320,59 @@ LAB11 = {
             "mariadb -h mariadb-primary -ureport -p'ReportPass#2026' -e 'SELECT * FROM lab11_shop.orders'",
             "Tài khoản MariaDB gồm cả `user` và `host`.",
             [("GRANT", "reference/sql-statements/account-management-sql-statements/grant")],
-            "m-pri -e \"CREATE USER 'report'@'%' IDENTIFIED BY 'ReportPass#2026'; GRANT SELECT ON lab11_shop.* TO 'report'@'%';\"", _EXAM),
+            r'''# 1. Tạo tài khoản cho phép đăng nhập từ máy khác
+m-pri -e "CREATE USER 'report'@'%' IDENTIFIED BY 'ReportPass#2026';"
+
+# 2. Chỉ cấp quyền đọc
+m-pri -e "GRANT SELECT ON lab11_shop.* TO 'report'@'%';"''', _EXAM),
     ],
 }
 
-_RESTORE = r"""ssh-rep2 <<'SH'
-set -e
+_RESTORE = r"""# 1. Vào máy replica2 (đóng vai server DR)
+ssh-rep2
+
+# 2. Dừng MariaDB và làm rỗng datadir
 mariadbctl stop
 find /var/lib/mysql -mindepth 1 -delete
+
+# 3. Chép bản backup về, trả quyền cho user mysql
 mariadb-backup --copy-back --target-dir=/backup/full
 chown -R mysql:mysql /var/lib/mysql
+
+# 4. Khởi động rồi thoát
 mariadbctl start
-SH"""
+exit"""
 
-_STREAM = r"""ssh-pri <<'SH'
-set -e
+_STREAM = r"""# 1. Vào primary
+ssh-pri
 mkdir -p /backup/stream/restore
-mariadb-backup --backup --stream=xbstream | gzip > /backup/stream/full.xb.gz
-gunzip -c /backup/stream/full.xb.gz | mbstream -x -C /backup/stream/restore
-mariadb-backup --prepare --target-dir=/backup/stream/restore
-SH"""
 
-_TABLE = r"""ssh-pri <<'SH'
-set -e
+# 2. Backup thành một file nén
+mariadb-backup --backup --stream=xbstream | gzip > /backup/stream/full.xb.gz
+
+# 3. Giải nén ra thư mục
+gunzip -c /backup/stream/full.xb.gz | mbstream -x -C /backup/stream/restore
+
+# 4. Prepare rồi thoát
+mariadb-backup --prepare --target-dir=/backup/stream/restore
+exit"""
+
+_TABLE = r"""# 1. Vào primary, xuất thông tin bảng từ bản backup
+ssh-pri
 mariadb-backup --prepare --export --target-dir=/backup/stream/restore
+
+# 2. Tạo bảng rỗng cùng cấu trúc rồi gỡ file dữ liệu của nó
 mariadb -e 'CREATE TABLE lab08_shop.orders_restored LIKE lab08_shop.orders'
 mariadb -e 'ALTER TABLE lab08_shop.orders_restored DISCARD TABLESPACE'
+
+# 3. Chép 2 file từ bản backup vào
 cp /backup/stream/restore/lab08_shop/orders.ibd /var/lib/mysql/lab08_shop/orders_restored.ibd
 cp /backup/stream/restore/lab08_shop/orders.cfg /var/lib/mysql/lab08_shop/orders_restored.cfg
 chown mysql:mysql /var/lib/mysql/lab08_shop/orders_restored.*
+
+# 4. Nhận dữ liệu vào bảng rồi thoát
 mariadb -e 'ALTER TABLE lab08_shop.orders_restored IMPORT TABLESPACE'
-SH"""
+exit"""
 
 LAB08["exercises"] += [
     _ex("8.5", "Restore physical toàn phần lên server DR", 15,
@@ -313,7 +432,18 @@ LAB10 = {
             "m-pri -e \"SHOW GLOBAL STATUS LIKE 'Rpl_semi_sync_master%'\"",
             "Bật biến ở cả hai phía, rồi khởi động lại IO thread trên replica để nó đăng ký lại.",
             [("Semisynchronous replication", "ha-and-performance/standard-replication/semisynchronous-replication")],
-            "m-pri -e 'SET GLOBAL rpl_semi_sync_master_enabled = ON'\nm-rep1 -e 'SET GLOBAL rpl_semi_sync_slave_enabled = ON; STOP REPLICA IO_THREAD; START REPLICA IO_THREAD;'",
+            r'''# 1. Bật semi-sync trên primary
+m-pri -e 'SET GLOBAL rpl_semi_sync_master_enabled = ON;'
+
+# 2. Bật trên replica1 và khởi động lại IO thread
+m-rep1
+SET GLOBAL rpl_semi_sync_slave_enabled = ON;
+STOP REPLICA IO_THREAD;
+START REPLICA IO_THREAD;
+exit
+
+# 3. Kiểm tra
+m-pri -e "SHOW GLOBAL STATUS LIKE 'Rpl_semi_sync_master%';"''',
             """## Async và semi-sync
 - **Async** (mặc định): primary commit xong là trả lời ngay. Primary chết có thể mất giao dịch chưa kịp sang replica.
 - **Semi-sync**: primary chờ một replica xác nhận đã **nhận** sự kiện (chưa chắc đã áp dụng). Đổi lại mỗi commit thêm độ trễ mạng.
@@ -328,7 +458,20 @@ Muốn bền sau restart thì ghi các biến này vào option file."""),
             "m-pri -e 'CHECKSUM TABLE lab10_repl.events'; m-rep2 -e 'CHECKSUM TABLE lab10_repl.events'",
             "Dừng replica, nạp lại đúng bảng đó từ primary với `sql_log_bin=0`, rồi chạy tiếp.",
             _REPL_DOCS,
-            "m-rep2 -e 'STOP REPLICA'\n(echo 'SET sql_log_bin=0;'; m-dump --single-transaction lab10_repl events) | m-rep2 lab10_repl\nm-rep2 -e 'START REPLICA'",
+            r"""# 1. Dừng replica2
+m-rep2 -e 'STOP REPLICA;'
+
+# 2. Xuất bảng đúng từ primary ra file
+m-dump --single-transaction lab10_repl events > answers/events.sql
+
+# 3. Nạp vào replica2 mà không ghi binlog
+m-rep2 lab10_repl
+SET SESSION sql_log_bin = 0;
+source answers/events.sql
+exit
+
+# 4. Chạy lại replication
+m-rep2 -e 'START REPLICA;'""",
             """## Replica lệch âm thầm
 `Yes/Yes` chỉ nói là đang chạy, **không** nói dữ liệu đúng. Kiểm bằng `CHECKSUM TABLE` (khi không có ghi) hoặc công cụ so theo khối như `pt-table-checksum`.
 
@@ -340,7 +483,17 @@ Nguyên nhân hay gặp: ghi thẳng vào replica, filter, `sql_slave_skip_count
             "m-rep1 -e 'SELECT @@read_only'; m-rep2 -e 'SHOW REPLICA STATUS\\G' | grep -E 'Master_Host|Running:'",
             "Trên replica1: `STOP REPLICA; RESET REPLICA ALL;` rồi tắt `read_only`. Với GTID, replica2 chỉ cần đổi `MASTER_HOST`.",
             _REPL_DOCS,
-            "ssh-pri 'mariadbctl stop'\nm-rep1 -e 'STOP REPLICA; RESET REPLICA ALL; SET GLOBAL read_only = OFF;'\nm-rep2 -e \"STOP REPLICA; CHANGE MASTER TO MASTER_HOST='mariadb-replica1'; START REPLICA;\"\nm-rep1 -e \"INSERT INTO lab10_repl.events (name) VALUES ('after-failover')\"",
+            r'''# 1. Giả lập primary chết
+ssh-pri 'mariadbctl stop'
+
+# 2. Đưa replica1 lên làm primary
+m-rep1 -e 'STOP REPLICA; RESET REPLICA ALL; SET GLOBAL read_only = OFF;'
+
+# 3. Trỏ replica2 sang replica1
+m-rep2 -e "STOP REPLICA; CHANGE MASTER TO MASTER_HOST='mariadb-replica1'; START REPLICA;"
+
+# 4. Ghi thử trên primary mới
+m-rep1 -e "INSERT INTO lab10_repl.events (name) VALUES ('after-failover');"''',
             """## Quy trình failover thủ công
 1. Chắc chắn primary cũ đã chết hoặc bị cô lập (tránh **split-brain**: hai nơi cùng nhận ghi).
 2. Chọn replica có `gtid_slave_pos` mới nhất, chờ nó áp hết relay log.
@@ -355,7 +508,18 @@ Replica được chọn phải có `log_bin` và `log_slave_updates` để làm 
             "m-pri -e 'SHOW REPLICA STATUS\\G' | grep -E 'Master_Host|Running:'",
             "Bật `read_only` ngay, đặt `gtid_slave_pos` bằng vị trí binlog cuối của chính nó rồi mới `CHANGE MASTER`.",
             _REPL_DOCS,
-            "ssh-pri 'mariadbctl start'\nm-pri -e \"SET GLOBAL read_only = ON; SET GLOBAL gtid_slave_pos = @@gtid_binlog_pos; CHANGE MASTER TO MASTER_HOST='mariadb-replica1', MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026', MASTER_USE_GTID=slave_pos; START REPLICA;\"",
+            r"""# 1. Khởi động lại primary cũ
+ssh-pri 'mariadbctl start'
+
+# 2. Chặn ghi ngay
+m-pri
+SET GLOBAL read_only = ON;
+
+# 3. Nối nó vào primary mới (replica1)
+SET GLOBAL gtid_slave_pos = @@gtid_binlog_pos;
+CHANGE MASTER TO MASTER_HOST='mariadb-replica1', MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026', MASTER_USE_GTID=slave_pos;
+START REPLICA;
+exit""",
             """## Rejoin
 Primary cũ sống lại vẫn nghĩ mình là primary: phải chặn ghi trước khi nối lại.
 
@@ -363,30 +527,44 @@ Nếu nó có giao dịch **chưa** kịp sang primary mới, GTID sẽ lệch n
     ],
 }
 
-_PITR = r"""ssh-pri <<'SH'
-set -e
-cd /var/lib/mysql
-INFO=$(grep -m1 'CHANGE MASTER' /backup/lab08-base.sql)
-FILE=$(echo "$INFO" | grep -o 'mariadb-bin\.[0-9]*')
-START=$(echo "$INFO" | grep -o 'MASTER_LOG_POS=[0-9]*' | cut -d= -f2)
-# stop at the GTID event that opens the DROP TABLE transaction
-STOP=$(mariadb-binlog --start-position=$START $FILE | awk '/^# at /{pos=$3} /GTID [0-9]+-/{gtid=pos} /DROP TABLE/{print gtid; exit}')
-mariadb < /backup/lab08-base.sql
-# replayed events carry their old GTIDs, which strict mode refuses
-mariadb -e 'SET GLOBAL gtid_strict_mode = OFF'
-mariadb-binlog --start-position=$START --stop-position=$STOP $FILE | mariadb
-mariadb -e 'SET GLOBAL gtid_strict_mode = ON'
-SH"""
+_PITR = r"""# 1. Vào primary
+ssh-pri
 
-_SEED = r"""ssh-pri 'mariadb-backup --backup --target-dir=/backup/seed && mariadb-backup --prepare --target-dir=/backup/seed'
-ssh-rep2 <<'SH'
-set -e
+# 2. Xem file dump bắt đầu từ vị trí binlog nào: MASTER_LOG_POS chính là <START>
+grep -m1 'CHANGE MASTER' /backup/lab08-base.sql
+
+# 3. Tìm lệnh DROP (bấm / rồi gõ DROP, q để thoát). <STOP> là số "# at" của dòng GTID ngay trên nó
+mariadb-binlog --start-position=<START> /var/lib/mysql/mariadb-bin.000001 | less
+
+# 4. Nạp lại bản dump
+mariadb < /backup/lab08-base.sql
+
+# 5. Phát lại binlog đến ngay trước lệnh DROP (tắt strict mode trong lúc phát lại)
+mariadb -e 'SET GLOBAL gtid_strict_mode = OFF'
+mariadb-binlog --start-position=<START> --stop-position=<STOP> /var/lib/mysql/mariadb-bin.000001 | mariadb
+mariadb -e 'SET GLOBAL gtid_strict_mode = ON'
+exit"""
+
+_SEED = r"""# 1. Chụp và prepare bản backup trên primary
+ssh-pri 'mariadb-backup --backup --target-dir=/backup/seed'
+ssh-pri 'mariadb-backup --prepare --target-dir=/backup/seed'
+
+# 2. Vào replica2, chép dữ liệu về rồi khởi động
+ssh-rep2
 mariadb-backup --copy-back --target-dir=/backup/seed
 chown -R mysql:mysql /var/lib/mysql
 mariadbctl start
-GTID=$(awk '{print $3}' /backup/seed/mariadb_backup_binlog_info)
-mariadb -e "SET GLOBAL gtid_slave_pos='$GTID'; CHANGE MASTER TO MASTER_HOST='mariadb-primary', MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026', MASTER_USE_GTID=slave_pos; START REPLICA;"
-SH"""
+
+# 3. Xem vị trí GTID lúc backup: cột thứ 3 chính là <GTID>
+cat /backup/seed/mariadb_backup_binlog_info
+exit
+
+# 4. Nối replica2 vào primary
+m-rep2
+SET GLOBAL gtid_slave_pos = '<GTID>';
+CHANGE MASTER TO MASTER_HOST='mariadb-primary', MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026', MASTER_USE_GTID=slave_pos;
+START REPLICA;
+exit"""
 
 LAB08["exercises"][3]["solution"] = _PITR
 LAB09["exercises"][0]["solution"] = _SEED

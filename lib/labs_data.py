@@ -127,18 +127,20 @@ SHOW VARIABLES LIKE 'innodb_snapshot_isolation';
                     }
                 ],
                 "solution": (
-                    "m-pri <<'SQL'\n"
-                    "CREATE DATABASE IF NOT EXISTS lab01_app CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
-                    "CREATE TABLE IF NOT EXISTS lab01_app.services (\n"
-                    "  id INT AUTO_INCREMENT PRIMARY KEY,\n"
-                    "  name VARCHAR(64) NOT NULL UNIQUE,\n"
-                    "  tier VARCHAR(16) NOT NULL\n"
-                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n"
-                    "INSERT IGNORE INTO lab01_app.services (name, tier) VALUES\n"
-                    "  ('api-gateway', 'tier-1'),\n"
-                    "  ('billing', 'tier-1'),\n"
-                    "  ('alert-router', 'tier-0');\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên primary
+m-pri
+
+# 2. Tạo database và bảng
+CREATE DATABASE lab01_app CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE TABLE lab01_app.services (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(64) NOT NULL UNIQUE,
+  tier VARCHAR(16) NOT NULL
+) ENGINE=InnoDB;
+
+# 3. Thêm 3 dòng rồi thoát
+INSERT INTO lab01_app.services (name, tier) VALUES ('api-gateway','tier-1'), ('billing','tier-1'), ('alert-router','tier-0');
+exit"""
                 ),
                 "knowledge": """## Vì sao bắt buộc có Primary Key?
 Trong InnoDB, Primary Key chính là **Clustered Index** (dữ liệu nằm trực tiếp ở nút lá). Khi bật Replication định dạng `ROW`, bảng thiếu Primary Key sẽ buộc Replica phải quét toàn bảng (`Full Table Scan`) cho từng dòng `UPDATE`/`DELETE`, gây Lag nghiêm trọng.
@@ -213,12 +215,17 @@ ORDER BY size_mb DESC LIMIT 10;
                     }
                 ],
                 "solution": (
-                    "m-pri <<'SQL'\n"
-                    "CREATE ROLE IF NOT EXISTS sre_readonly;\n"
-                    "CREATE ROLE IF NOT EXISTS sre_writer;\n"
-                    "GRANT SELECT ON lab02_mon.* TO sre_readonly;\n"
-                    "GRANT SELECT, INSERT, UPDATE ON lab02_mon.* TO sre_writer;\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên primary
+m-pri
+
+# 2. Tạo 2 role
+CREATE ROLE sre_readonly;
+CREATE ROLE sre_writer;
+
+# 3. Cấp quyền cho từng role rồi thoát
+GRANT SELECT ON lab02_mon.* TO sre_readonly;
+GRANT SELECT, INSERT, UPDATE ON lab02_mon.* TO sre_writer;
+exit"""
                 ),
                 "knowledge": """## Là gì
 MariaDB hỗ trợ **RBAC Roles** native: thay vì gán quyền rời rạc cho hàng chục tài khoản, ta gán quyền vào Role (`sre_readonly`, `sre_writer`) rồi gán Role cho từng user.
@@ -253,11 +260,16 @@ SET DEFAULT ROLE sre_readonly FOR 'grafana'@'%';
                     }
                 ],
                 "solution": (
-                    "m-pri <<'SQL'\n"
-                    "CREATE USER IF NOT EXISTS 'grafana'@'%' IDENTIFIED BY 'GrafanaLab#2026';\n"
-                    "GRANT sre_readonly TO 'grafana'@'%';\n"
-                    "SET DEFAULT ROLE sre_readonly FOR 'grafana'@'%';\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên primary
+m-pri
+
+# 2. Tạo user
+CREATE USER 'grafana'@'%' IDENTIFIED BY 'GrafanaLab#2026';
+
+# 3. Gán role và đặt làm mặc định, rồi thoát
+GRANT sre_readonly TO 'grafana'@'%';
+SET DEFAULT ROLE sre_readonly FOR 'grafana'@'%';
+exit"""
                 ),
                 "knowledge": """## Vì sao Dashboard phải dùng tài khoản Read-Only?
 Tài khoản kết nối từ Grafana / BI chỉ cần quyền `SELECT` trên schema giám sát. Nếu bị lộ token/datasource config, kẻ tấn công cũng không thể sửa hay xóa bảng dữ liệu.
@@ -285,11 +297,13 @@ mariadb -h mariadb-primary -ugrafana -p'GrafanaLab#2026' -e "SELECT CURRENT_ROLE
                     }
                 ],
                 "solution": (
-                    "m-pri <<'SQL'\n"
-                    "CREATE USER IF NOT EXISTS 'repl_lab'@'%' IDENTIFIED BY 'ReplPass#2026';\n"
-                    "GRANT REPLICATION SLAVE ON *.* TO 'repl_lab'@'%';\n"
-                    "FLUSH PRIVILEGES;\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên primary
+m-pri
+
+# 2. Tạo user chỉ có quyền replication, rồi thoát
+CREATE USER 'repl_lab'@'%' IDENTIFIED BY 'ReplPass#2026';
+GRANT REPLICATION SLAVE ON *.* TO 'repl_lab'@'%';
+exit"""
                 ),
                 "knowledge": """## Nguyên tắc tách tài khoản Replication
 Replica chỉ cần đọc luồng Binary Log từ Primary nên chỉ cần duy nhất quyền `REPLICATION SLAVE`. Không dùng chung user `root` cho Replication để tránh lộ toàn quyền quản trị nếu tệp `master.info` hoặc cấu hình bị rò rỉ.""",
@@ -403,14 +417,19 @@ Với điều kiện `WHERE service_name = '...' AND created_at >= '...'`, luôn
                     }
                 ],
                 "solution": (
-                    "m-pri <<'SQL'\n"
-                    "START TRANSACTION;\n"
-                    "INSERT INTO lab03_perf.incidents (code, severity, status) VALUES ('INC-999', 'P3', 'TEST');\n"
-                    "ROLLBACK;\n"
-                    "START TRANSACTION;\n"
-                    "INSERT INTO lab03_perf.incidents (code, severity, status) VALUES ('INC-100', 'P1', 'OPEN');\n"
-                    "COMMIT;\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên primary
+m-pri
+
+# 2. Thử ROLLBACK: dòng này không được lưu
+START TRANSACTION;
+INSERT INTO lab03_perf.incidents (code, severity, status) VALUES ('INC-999', 'P3', 'TEST');
+ROLLBACK;
+
+# 3. Thử COMMIT: dòng này được lưu, rồi thoát
+START TRANSACTION;
+INSERT INTO lab03_perf.incidents (code, severity, status) VALUES ('INC-100', 'P1', 'OPEN');
+COMMIT;
+exit"""
                 ),
                 "knowledge": """## Cơ chế bên dưới
 Khi `ROLLBACK`, InnoDB đọc **Undo Log** để hoàn tác sạch sẽ thay đổi trong Buffer Pool. Khi `COMMIT`, InnoDB `fsync` bản ghi vào **Redo Log (WAL)** rồi trả kết quả thành công ngay lập tức.""",
@@ -492,8 +511,11 @@ Trên MariaDB, `ALGORITHM=INSTANT` chỉ cập nhật metadata trong vài mili-g
                     }
                 ],
                 "solution": (
-                    "m-pri -e 'SHOW BINARY LOGS;' > answers/04-02-binlog.txt && "
-                    "m-pri -e 'SELECT @@gtid_current_pos AS gtid_pos;' >> answers/04-02-binlog.txt"
+                    r"""# 1. Lưu danh sách binary log
+m-pri -e 'SHOW BINARY LOGS;' > answers/04-02-binlog.txt
+
+# 2. Ghi thêm vị trí GTID vào cùng file (>> là nối thêm)
+m-pri -e 'SELECT @@gtid_current_pos AS gtid_pos;' >> answers/04-02-binlog.txt"""
                 ),
                 "knowledge": """## Binary Log & PITR
 Để thực hiện Point-in-Time Recovery, hệ thống cần 2 thứ:
@@ -520,8 +542,17 @@ Trên MariaDB, `ALGORITHM=INSTANT` chỉ cập nhật metadata trong vài mili-g
                     }
                 ],
                 "solution": (
-                    "m-pri -e 'DELETE FROM lab04_ops.oncall_schedule;' && "
-                    "sed 's/`lab04_ops`/`lab04_ops_restored`/g' answers/04-01-backup.sql | m-pri"
+                    r"""# 1. Giả lập xóa nhầm
+m-pri -e 'DELETE FROM lab04_ops.oncall_schedule;'
+
+# 2. Tạo bản sao file dump, đổi tên database sang lab04_ops_restored
+sed 's/lab04_ops/lab04_ops_restored/g' answers/04-01-backup.sql > answers/restore.sql
+
+# 3. Nạp vào primary
+m-pri < answers/restore.sql
+
+# 4. Kiểm tra
+m-pri -e 'SELECT * FROM lab04_ops_restored.oncall_schedule;'"""
                 ),
                 "knowledge": """## Thực hành an toàn khi khôi phục Production
 Luôn ưu tiên restore vào một database hoặc instance tách biệt (`*_restored`) để kiểm tra đủ số dòng và toàn vẹn dữ liệu trước khi chuyển đổi hoặc đồng bộ ngược vào bảng chính.""",
@@ -583,18 +614,22 @@ Tham số `expire_logs_days` đã cũ; trên MariaDB 12.3 ưu tiên dùng `binlo
                     },
                 ],
                 "solution": (
-                    "m-rep1 <<'SQL'\n"
-                    "STOP REPLICA;\n"
-                    "RESET REPLICA ALL;\n"
-                    "SET GLOBAL gtid_slave_pos = '';\n"
-                    "CHANGE MASTER TO\n"
-                    "  MASTER_HOST='mariadb-primary',\n"
-                    "  MASTER_PORT=3306,\n"
-                    "  MASTER_USER='repl_user',\n"
-                    "  MASTER_PASSWORD='ReplSecret#2026',\n"
-                    "  MASTER_USE_GTID=slave_pos;\n"
-                    "START REPLICA;\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên replica1
+m-rep1
+
+# 2. Khai báo nguồn để replicate
+STOP REPLICA;
+RESET REPLICA ALL;
+SET GLOBAL gtid_slave_pos = '';
+CHANGE MASTER TO
+  MASTER_HOST='mariadb-primary', MASTER_PORT=3306,
+  MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026',
+  MASTER_USE_GTID=slave_pos;
+
+# 3. Chạy replication, kiểm tra 2 dòng Running đều Yes
+START REPLICA;
+SHOW REPLICA STATUS\G
+exit"""
                 ),
                 "knowledge": """## Luồng 6 bước MariaDB Replication
 ```text
@@ -628,10 +663,14 @@ Replica: InnoDB ◄─ SQL / Parallel Workers ◄─ Relay Log ◄─ I/O Thread
                     }
                 ],
                 "solution": (
-                    "m-pri -e \"INSERT INTO lab05_repl.slo_metrics (service, availability) VALUES ('checkout-api', 99.95);\" && "
-                    "sleep 1 && "
-                    "m-rep1 -e \"SELECT @@server_id AS id, @@read_only AS read_only; SELECT * FROM lab05_repl.slo_metrics;\" "
-                    "> answers/05-02-repl.txt"
+                    r"""# 1. Ghi một dòng trên primary
+m-pri -e "INSERT INTO lab05_repl.slo_metrics (service, availability) VALUES ('checkout-api', 99.95);"
+
+# 2. Đọc trên replica1 và lưu kết quả
+m-rep1 -e "SELECT @@server_id, @@read_only; SELECT * FROM lab05_repl.slo_metrics;" > answers/05-02-repl.txt
+
+# 3. Xem lại file
+cat answers/05-02-repl.txt"""
                 ),
                 "knowledge": """## Bảo vệ Replica khỏi Data Drift
 - Mọi thao tác ghi từ ứng dụng chỉ đi vào **Primary**.
@@ -659,12 +698,17 @@ Replica: InnoDB ◄─ SQL / Parallel Workers ◄─ Relay Log ◄─ I/O Thread
                     }
                 ],
                 "solution": (
-                    "m-rep1 <<'SQL'\n"
-                    "STOP REPLICA;\n"
-                    "SET GLOBAL slave_parallel_threads = 4;\n"
-                    "SET GLOBAL slave_parallel_mode = 'optimistic';\n"
-                    "START REPLICA;\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên replica1
+m-rep1
+
+# 2. Dừng replication để đổi tham số
+STOP REPLICA;
+SET GLOBAL slave_parallel_threads = 4;
+SET GLOBAL slave_parallel_mode = 'optimistic';
+
+# 3. Chạy lại
+START REPLICA;
+exit"""
                 ),
                 "knowledge": """## Chế độ Parallel Replication trong MariaDB
 - `conservative`: chỉ chạy song song các giao dịch đã group-commit cùng lúc trên Primary.
@@ -690,19 +734,22 @@ Replica: InnoDB ◄─ SQL / Parallel Workers ◄─ Relay Log ◄─ I/O Thread
                     }
                 ],
                 "solution": (
-                    "m-rep2 <<'SQL'\n"
-                    "STOP REPLICA;\n"
-                    "RESET REPLICA ALL;\n"
-                    "SET GLOBAL gtid_slave_pos = '';\n"
-                    "CHANGE MASTER TO\n"
-                    "  MASTER_HOST='mariadb-primary',\n"
-                    "  MASTER_PORT=3306,\n"
-                    "  MASTER_USER='repl_user',\n"
-                    "  MASTER_PASSWORD='ReplSecret#2026',\n"
-                    "  MASTER_USE_GTID=slave_pos,\n"
-                    "  MASTER_DELAY=300;\n"
-                    "START REPLICA;\n"
-                    "SQL"
+                    r"""# 1. Mở MariaDB trên replica2
+m-rep2
+
+# 2. Khai báo nguồn, thêm độ trễ 300 giây
+STOP REPLICA;
+RESET REPLICA ALL;
+SET GLOBAL gtid_slave_pos = '';
+CHANGE MASTER TO
+  MASTER_HOST='mariadb-primary', MASTER_PORT=3306,
+  MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026',
+  MASTER_USE_GTID=slave_pos,
+  MASTER_DELAY=300;
+
+# 3. Chạy replication
+START REPLICA;
+exit"""
                 ),
                 "knowledge": """## Delayed Replica trong vận hành SRE
 I/O Thread vẫn kéo Binary Log về Relay Log **tức thời**, chỉ có SQL Thread chờ đủ `MASTER_DELAY` giây mới áp dụng. Nếu có script xóa nhầm bảng trong cửa sổ đó, SRE chỉ cần `STOP REPLICA SQL_THREAD;` và chạy `START REPLICA UNTIL master_gtid_pos = '...'` ngay trước lệnh lỗi.""",
@@ -798,16 +845,20 @@ WHERE t.TABLE_SCHEMA NOT IN ('mysql','information_schema','performance_schema','
                     }
                 ],
                 "solution": (
-                    "m-rep1 <<'SQL'\n"
-                    "STOP REPLICA;\n"
-                    "CHANGE MASTER TO\n"
-                    "  MASTER_HOST='mariadb-primary',\n"
-                    "  MASTER_PORT=3306,\n"
-                    "  MASTER_USER='repl_user',\n"
-                    "  MASTER_PASSWORD='ReplSecret#2026',\n"
-                    "  MASTER_USE_GTID=slave_pos;\n"
-                    "START REPLICA;\n"
-                    "SQL"
+                    r"""# 1. Xem replica1 đang bị gì
+m-rep1
+SHOW REPLICA STATUS\G
+
+# 2. Khai báo lại nguồn
+STOP REPLICA;
+CHANGE MASTER TO
+  MASTER_HOST='mariadb-primary', MASTER_PORT=3306,
+  MASTER_USER='repl_user', MASTER_PASSWORD='ReplSecret#2026',
+  MASTER_USE_GTID=slave_pos;
+
+# 3. Chạy lại
+START REPLICA;
+exit"""
                 ),
                 "knowledge": """## Quy trình Triage Replication bị ngắt
 1. Luôn xem `SHOW REPLICA STATUS\\G` → đọc kỹ `Last_IO_Error` và `Last_SQL_Error`.
@@ -833,7 +884,11 @@ WHERE t.TABLE_SCHEMA NOT IN ('mysql','information_schema','performance_schema','
                     }
                 ],
                 "solution": (
-                    "(m-status; m-rep1 -e 'SHOW REPLICA STATUS\\G') > answers/06-04-diag.txt"
+                    r"""# 1. Lưu trạng thái 3 node
+m-status > answers/06-04-diag.txt
+
+# 2. Nối thêm trạng thái replication của replica1
+m-rep1 -e 'SHOW REPLICA STATUS\G' >> answers/06-04-diag.txt"""
                 ),
                 "knowledge": """## Nguyên tắc vàng khi trực sự cố (Incident Triage)
 Luôn thu thập bằng chứng (`SHOW FULL PROCESSLIST`, `SHOW REPLICA STATUS\\G`, `SHOW ENGINE INNODB STATUS\\G`, error log) **trước khi** restart dịch vụ để bảo toàn dữ liệu phân tích nguyên nhân gốc (RCA).""",
