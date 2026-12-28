@@ -1,0 +1,89 @@
+name: mariadb-kit
+services:
+  mariadb-primary:
+    image: mariadb:12.3
+    container_name: mariadb-kit-primary
+    environment:
+      MARIADB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
+    volumes:
+      - ./docker/conf/primary.cnf:/etc/mysql/conf.d/99-lab.cnf:ro
+      - primary_data:/var/lib/mysql
+    networks: [mariadb-lab]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mariadb-replica1:
+    image: mariadb:12.3
+    container_name: mariadb-kit-replica1
+    environment:
+      MARIADB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
+    volumes:
+      - ./docker/conf/replica1.cnf:/etc/mysql/conf.d/99-lab.cnf:ro
+      - replica1_data:/var/lib/mysql
+    networks: [mariadb-lab]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mariadb-replica2:
+    image: mariadb:12.3
+    container_name: mariadb-kit-replica2
+    environment:
+      MARIADB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
+    volumes:
+      - ./docker/conf/replica2.cnf:/etc/mysql/conf.d/99-lab.cnf:ro
+      - replica2_data:/var/lib/mysql
+    networks: [mariadb-lab]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  console:
+    image: mariadb-kit:local
+    build: .
+    container_name: mariadb-kit-console
+    ports: ["127.0.0.1:8766:8766"]
+    environment:
+      MARIADB_KIT_CONTAINER: "1"
+      LAB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
+      PRIMARY_HOST: mariadb-primary
+      REPLICA1_HOST: mariadb-replica1
+      REPLICA2_HOST: mariadb-replica2
+    volumes:
+      - answers:/workspace/answers
+    networks: [mariadb-lab]
+    depends_on:
+      mariadb-primary:
+        condition: service_healthy
+      mariadb-replica1:
+        condition: service_healthy
+      mariadb-replica2:
+        condition: service_healthy
+    init: true
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/api/health')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+networks:
+  mariadb-lab:
+    name: mariadb-kit-net
+
+volumes:
+  primary_data:
+    name: mariadb-kit-primary-data
+  replica1_data:
+    name: mariadb-kit-replica1-data
+  replica2_data:
+    name: mariadb-kit-replica2-data
+  answers:
+    name: mariadb-kit-answers

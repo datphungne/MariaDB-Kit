@@ -1,0 +1,1 @@
+"""MariaDB-KIT core library."""

@@ -1,0 +1,15 @@
+[mysqld]
+server_id                  = 2
+log_bin                    = mariadb-bin
+binlog_format              = ROW
+binlog_expire_logs_seconds = 604800
+log_slave_updates          = ON
+gtid_domain_id             = 1
+gtid_strict_mode           = ON
+read_only                  = ON
+slave_parallel_threads     = 2
+slave_parallel_mode        = conservative
+innodb_buffer_pool_size    = 128M
+character_set_server       = utf8mb4
+collation_server           = utf8mb4_unicode_ci
+max_connections            = 150

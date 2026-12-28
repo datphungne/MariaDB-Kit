@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MariaDB-KIT · 12.3 LTS Local Practice Console</title>
+  <link rel="stylesheet" href="/static/vendor/xterm.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <button id="btn-drawer" class="icon-btn" title="Danh sách Lab" aria-label="Mở danh sách Lab">☰</button>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+            <rect x="1.5" y="1.5" width="25" height="25" rx="7" fill="url(#mdbGrad)" />
+            <path d="M6.5 18.5c2.2-4.6 5.2-7.8 9.2-8.2 2.4-.2 4.3.9 5.5 2.6-1.8-.4-3.4.1-4.8 1.5-1.3 1.3-2.6 3.5-5.6 4.1-1.6.3-3 .2-4.3 0Z" fill="#fff"/>
+            <circle cx="17.8" cy="12.2" r="1.15" fill="#0B2545"/>
+            <defs>
+              <linearGradient id="mdbGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0284C7"/>
+                <stop offset="1" stop-color="#0D9488"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </span>
+        <div>
+          <div class="brand-title">MariaDB-KIT <span class="brand-badge">12.3 LTS</span></div>
+          <div class="brand-sub" id="current-lab-label">Đang tải danh sách lab...</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <span class="status-pill" id="cluster-pill">
+        <span class="dot"></span>
+        <span id="cluster-pill-text">Đang kiểm tra 3 nodes...</span>
+      </span>
+      <span class="progress-pill" id="overall-progress">0 / 24 PASS</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-soft" id="btn-setup" title="Khởi tạo môi trường và dữ liệu mẫu cho Lab hiện tại">⚙ Setup Lab</button>
+      <button class="btn btn-primary" id="btn-verify" title="Chấm điểm tự động tất cả bài tập trong Lab hiện tại">✓ Verify</button>
+      <button class="btn btn-soft" id="btn-cleanup" title="Dọn dẹp đối tượng do Lab hiện tại tạo ra">↺ Cleanup</button>
+      <button class="btn btn-ghost" id="btn-doctor" title="Kiểm tra kết nối 3 node MariaDB">🩺 Doctor</button>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <!-- Left pane: Knowledge / Mission / Cluster -->
+    <section class="left-pane" id="left-pane">
+      <div class="lab-banner" id="lab-banner">
+        <div class="lab-banner-top">
+          <span class="lab-code" id="lab-code">LAB 01</span>
+          <span class="lab-focus-tag hidden" id="lab-focus-tag">★ Trọng tâm</span>
+          <span class="lab-pass-count" id="lab-pass-count">0/4 PASS</span>
+        </div>
+        <h1 class="lab-title" id="lab-title">...</h1>
+        <p class="lab-subtitle" id="lab-subtitle"></p>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="tasks" role="tab" aria-selected="true">Bài tập (Tasks)</button>
+        <button class="tab" data-tab="knowledge" role="tab" aria-selected="false">Kiến thức</button>
+        <button class="tab" data-tab="cluster" role="tab" aria-selected="false">Cluster &amp; Repl</button>
+      </nav>
+
+      <div class="pane-scroll">
+        <div class="tab-panel active" id="panel-tasks"></div>
+        <div class="tab-panel" id="panel-knowledge"></div>
+        <div class="tab-panel" id="panel-cluster">
+          <div class="cluster-toolbar">
+            <span class="cluster-hint">Topology thực tế: <code>mariadb-primary</code> → <code>replica1</code> &amp; <code>replica2</code></span>
+            <button class="btn btn-soft btn-xs" id="btn-refresh-cluster">↻ Làm mới</button>
+          </div>
+          <div id="cluster-cards" class="cluster-cards"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Draggable divider -->
+    <div class="divider" id="divider" title="Kéo để thay đổi kích thước khung"></div>
+
+    <!-- Right pane: Real Terminal -->
+    <section class="right-pane" id="right-pane">
+      <div class="term-header">
+        <div class="term-title">
+          <span class="term-dot" id="term-dot"></span>
+          <span>Live Shell</span>
+          <span class="term-path" id="term-path">/workspace/answers/lab01</span>
+        </div>
+        <div class="term-quick">
+          <button class="chip" data-cmd="m-status" title="Xem nhanh trạng thái 3 node">m-status</button>
+          <button class="chip" data-cmd="m-pri -e 'SHOW DATABASES;'" title="Liệt kê DB trên Primary">Primary DBs</button>
+          <button class="chip" data-cmd="m-rep1 -e 'SHOW REPLICA STATUS\G' | egrep 'Running|Behind|Gtid|Delay|Error'" title="Kiểm tra Replica 1">Repl 1</button>
+          <button class="chip" data-cmd="m-rep2 -e 'SHOW REPLICA STATUS\G' | egrep 'Running|Behind|Gtid|Delay|Error'" title="Kiểm tra Replica 2">Repl 2</button>
+          <button class="chip" data-cmd="m-pri -e 'SHOW PROCESSLIST;'" title="Xem các truy vấn đang chạy">Processlist</button>
+        </div>
+        <div class="term-controls">
+          <button class="icon-btn small" id="btn-font-dec" title="Giảm cỡ chữ">A-</button>
+          <button class="icon-btn small" id="btn-font-inc" title="Tăng cỡ chữ">A+</button>
+          <button class="icon-btn small" id="btn-term-clear" title="Xóa màn hình">⌫</button>
+          <button class="icon-btn small" id="btn-term-reconnect" title="Kết nối lại shell">↻</button>
+          <button class="icon-btn small" id="btn-term-full" title="Phóng to / Thu gọn terminal">⤢</button>
+        </div>
+      </div>
+      <div class="term-body" id="terminal-container"></div>
+    </section>
+  </main>
+
+  <!-- Lab Selector Drawer -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+  <aside class="drawer hidden" id="drawer" aria-label="Danh sách bài thực hành">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title">Lộ trình thực hành MariaDB</div>
+        <div class="drawer-sub">6 Labs · 24 Bài tập tự động chấm điểm</div>
+      </div>
+      <button class="icon-btn" id="btn-drawer-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="drawer-list" id="drawer-list"></div>
+    <div class="drawer-footer">
+      <div>Shortcuts trong shell: <code>m-pri</code>, <code>m-rep1</code>, <code>m-rep2</code>, <code>m-dump</code>, <code>m-status</code></div>
+    </div>
+  </aside>
+
+  <!-- Job Output Modal -->
+  <div class="modal-backdrop hidden" id="job-modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="job-modal-title">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="job-modal-title">Đang chạy...</div>
+          <div class="modal-sub" id="job-modal-sub"></div>
+        </div>
+        <button class="icon-btn" id="btn-modal-close" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-results hidden" id="job-results"></div>
+      <pre class="modal-log" id="job-log"></pre>
+      <div class="modal-footer">
+        <span class="modal-status" id="job-status">Đang thực thi...</span>
+        <button class="btn btn-primary" id="btn-modal-ok">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/vendor/xterm.js"></script>
+  <script src="/static/vendor/addon-fit.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
