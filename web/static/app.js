@@ -12,6 +12,8 @@
     ws: null,
     fontSize: Number(localStorage.getItem("mariadb_kit_font") || 13),
     jobPollTimer: null,
+    exIndex: 0,
+    results: {},
   };
 
   const $ = (id) => document.getElementById(id);
@@ -104,6 +106,7 @@
       state.ws = null;
     }
     if (!state.term) return;
+    state.term.reset(); // do not mix the previous lab's output into this one
 
     const dot = $("term-dot");
     dot.className = "term-dot";
@@ -161,13 +164,14 @@
   }
 
   function updateProgressBadges() {
-    const total = state.curriculum.reduce((acc, l) => acc + (l.exerciseCount || 0), 0) || 24;
+    const total = state.curriculum.reduce((acc, l) => acc + (l.exerciseCount || 0), 0) || 47;
     $("overall-progress").textContent = `${state.passed.size} / ${total} PASS`;
 
     if (state.labData) {
       const exs = state.labData.exercises || [];
       const done = exs.filter((e) => state.passed.has(e.id)).length;
       $("lab-pass-count").textContent = `${done}/${exs.length} PASS`;
+      renderNav();
     }
     renderDrawer();
   }
@@ -207,17 +211,53 @@
     localStorage.setItem("mariadb_kit_lab", String(labId));
     const data = await api(`/api/lab/${labId}`);
     state.labData = data;
+    const saved = Number(localStorage.getItem(`mariadb_kit_ex_${labId}`) || 0);
+    state.exIndex = Math.max(0, Math.min(data.exercises.length - 1, saved));
 
     $("lab-code").textContent = data.code;
-    $("lab-title").textContent = data.title;
-    $("lab-subtitle").textContent = data.subtitle;
-    $("current-lab-label").textContent = `${data.code} · ${data.title}`;
-    $("lab-focus-tag").classList.toggle("hidden", !data.focus);
+    $("current-lab-label").textContent = data.title;
 
-    renderTasks(data);
-    renderKnowledge(data);
     updateProgressBadges();
+    showExercise(state.exIndex);
+    showTab("knowledge");
     connectTerminal(labId);
+  }
+
+  // ---------- One exercise at a time ----------
+  function showTab(name) {
+    document.querySelectorAll(".tab").forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle("active", on);
+      t.setAttribute("aria-selected", String(on));
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}`));
+    if (name === "cluster") refreshCluster();
+  }
+
+  function showExercise(index) {
+    const list = state.labData.exercises;
+    state.exIndex = Math.max(0, Math.min(list.length - 1, index));
+    localStorage.setItem(`mariadb_kit_ex_${state.currentLab}`, String(state.exIndex));
+    renderTask(state.labData, list[state.exIndex]);
+    renderKnowledge(list[state.exIndex]);
+    renderNav();
+    document.querySelector(".pane-scroll").scrollTop = 0;
+  }
+
+  function renderNav() {
+    const list = state.labData.exercises;
+    $("qnav-list").innerHTML = list
+      .map((ex, i) => {
+        const result = state.passed.has(ex.id) ? "passed" : state.results[ex.id] === "FAIL" ? "failed" : "";
+        const current = i === state.exIndex ? "current" : "";
+        return `<button class="qnav-item ${result} ${current}" data-index="${i}" title="${esc(ex.id)} ${esc(ex.title)}">${i + 1}</button>`;
+      })
+      .join("");
+    $("qnav-list").querySelectorAll(".qnav-item").forEach((btn) => {
+      btn.addEventListener("click", () => showExercise(Number(btn.dataset.index)));
+    });
+    $("btn-prev").disabled = state.exIndex === 0;
+    $("btn-next").disabled = state.exIndex === list.length - 1;
   }
 
   function renderDocLinks(docs) {
@@ -232,98 +272,57 @@
       .join(" ");
   }
 
-  function renderTasks(lab) {
+  function renderTask(lab, ex) {
     const panel = $("panel-tasks");
-    const note = `<div class="workspace-note">📁 ${esc(lab.workspace_note)}</div>`;
-    const cards = lab.exercises
-      .map((ex) => {
-        const isPass = state.passed.has(ex.id);
-        const badge = isPass
-          ? `<span class="badge-pass">✓ PASS</span>`
-          : `<span class="badge-todo">Chưa đạt</span>`;
-        return `
-          <article class="ex-card ${isPass ? "passed" : ""}" data-ex="${esc(ex.id)}">
-            <div class="ex-header">
-              <div class="ex-title-wrap">
-                <span class="ex-id">${esc(ex.id)}</span>
-                <span class="ex-title">${esc(ex.title)}</span>
-              </div>
-              <div class="ex-meta">
-                <span class="ex-time">~${ex.minutes}m</span>
-                ${badge}
-              </div>
+    const badge = state.passed.has(ex.id)
+      ? `<span class="badge-pass">✓ PASS</span>`
+      : `<span class="badge-todo">Chưa đạt</span>`;
+    panel.innerHTML = `
+      <div class="ex-kicker"><span>Bài ${esc(ex.id)} · ~${ex.minutes} phút</span>${badge}</div>
+      <h2 class="ex-title">${esc(ex.title)}</h2>
+      <div class="ex-mission">${ex.mission_html}</div>
+      <div class="pass-when"><strong>Tiêu chí đạt:</strong> ${esc(ex.pass_when).replace(/`([^`]+)`/g, "<code>$1</code>")}</div>
+      <div class="ex-section">Tự kiểm tra</div>
+      <pre class="check-cmd">${esc(ex.check_cmd)}</pre>
+      <button class="btn btn-soft btn-xs btn-run-check">▶ Chạy trong terminal</button>
+      <details class="help">
+        <summary>💡 Gợi ý</summary>
+        <div class="hint-box">${esc(ex.hint)}</div>
+      </details>
+      <details class="help">
+        <summary>🔑 Lời giải</summary>
+        <div class="solution-box">
+          <div class="solution-toolbar">
+            <span>Lời giải tham khảo</span>
+            <div>
+              <button class="chip btn-copy-sol">Copy</button>
+              <button class="chip btn-run-sol">Chạy vào terminal</button>
             </div>
-            <div class="ex-mission">${ex.mission_html}</div>
-            <div class="pass-when"><strong>Tiêu chí đạt:</strong> ${esc(ex.pass_when)}</div>
-            <div class="ex-actions">
-              <button class="btn btn-soft btn-xs btn-run-check" data-cmd="${esc(ex.check_cmd)}">▶ Chạy lệnh kiểm tra</button>
-              <button class="btn btn-soft btn-xs btn-toggle-hint">💡 Gợi ý</button>
-              <button class="btn btn-soft btn-xs btn-toggle-sol">🔑 Lời giải</button>
-              ${renderDocLinks(ex.docs)}
-            </div>
-            <div class="collapsible hint-box hidden">${esc(ex.hint)}</div>
-            <div class="collapsible solution-box hidden">
-              <div class="solution-toolbar">
-                <span>Lời giải tham khảo (${esc(ex.id)})</span>
-                <div>
-                  <button class="chip btn-copy-sol">Copy</button>
-                  <button class="chip btn-run-sol">Chạy vào Shell</button>
-                </div>
-              </div>
-              <pre>${esc(ex.solution)}</pre>
-            </div>
-          </article>
-        `;
-      })
-      .join("");
-
-    panel.innerHTML = note + cards;
-
-    panel.querySelectorAll(".ex-card").forEach((card) => {
-      const exId = card.dataset.ex;
-      const exObj = lab.exercises.find((e) => e.id === exId);
-
-      card.querySelector(".btn-run-check").addEventListener("click", (ev) => {
-        sendToTerminal(ev.currentTarget.dataset.cmd);
-      });
-      card.querySelector(".btn-toggle-hint").addEventListener("click", () => {
-        card.querySelector(".hint-box").classList.toggle("hidden");
-      });
-      card.querySelector(".btn-toggle-sol").addEventListener("click", () => {
-        card.querySelector(".solution-box").classList.toggle("hidden");
-      });
-      card.querySelector(".btn-copy-sol").addEventListener("click", async (ev) => {
-        try {
-          await navigator.clipboard.writeText(exObj.solution);
-          const btn = ev.currentTarget;
-          btn.textContent = "Đã copy!";
-          setTimeout(() => (btn.textContent = "Copy"), 1200);
-        } catch (_) {}
-      });
-      card.querySelector(".btn-run-sol").addEventListener("click", () => {
-        sendToTerminal(exObj.solution);
-      });
+          </div>
+          <pre>${esc(ex.solution)}</pre>
+        </div>
+      </details>
+      <div class="doc-links">${renderDocLinks(ex.docs)}</div>
+      <p class="workspace-note">${esc(lab.workspace_note)}</p>
+    `;
+    panel.querySelector(".btn-run-check").addEventListener("click", () => sendToTerminal(ex.check_cmd));
+    panel.querySelector(".btn-copy-sol").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      try {
+        await navigator.clipboard.writeText(ex.solution);
+        btn.textContent = "Đã copy!";
+        setTimeout(() => (btn.textContent = "Copy"), 1200);
+      } catch (_) {}
     });
+    panel.querySelector(".btn-run-sol").addEventListener("click", () => sendToTerminal(ex.solution));
   }
 
-  function renderKnowledge(lab) {
-    const panel = $("panel-knowledge");
-    panel.innerHTML = lab.exercises
-      .map(
-        (ex) => `
-        <article class="ex-card">
-          <div class="ex-header">
-            <div class="ex-title-wrap">
-              <span class="ex-id">${esc(ex.id)}</span>
-              <span class="ex-title">${esc(ex.title)}</span>
-            </div>
-            ${renderDocLinks(ex.docs)}
-          </div>
-          <div class="knowledge-body">${ex.knowledge_html}</div>
-        </article>
-      `
-      )
-      .join("");
+  function renderKnowledge(ex) {
+    $("panel-knowledge").innerHTML = `
+      <div class="ex-kicker"><span>Bài ${esc(ex.id)} · ${esc(ex.title)}</span></div>
+      <div class="knowledge-body">${ex.knowledge_html}</div>
+      <div class="doc-links">${renderDocLinks(ex.docs)}</div>
+    `;
   }
 
   // ---------- Status & Cluster Topology ----------
@@ -422,7 +421,7 @@
     const titles = {
       setup: `Setup LAB ${String(state.currentLab).padStart(2, "0")}`,
       verify: `Verify LAB ${String(state.currentLab).padStart(2, "0")}`,
-      cleanup: `Cleanup LAB ${String(state.currentLab).padStart(2, "0")}`,
+      cleanup: `Kết thúc LAB ${String(state.currentLab).padStart(2, "0")}`,
       doctor: "MariaDB-KIT Doctor",
     };
     openModal(titles[action] || action, "Đang gửi yêu cầu tới backend...");
@@ -448,6 +447,7 @@
         $("job-log").scrollTop = $("job-log").scrollHeight;
 
         if (job.results && job.results.length) {
+          job.results.forEach((r) => (state.results[r.id] = r.status));
           const box = $("job-results");
           box.classList.remove("hidden");
           box.innerHTML = job.results
@@ -469,12 +469,13 @@
           state.jobPollTimer = setTimeout(tick, 400);
         } else {
           const ok = job.code === 0;
+          $("job-modal-sub").textContent = "";
           $("job-status").textContent = ok ? "✓ Hoàn tất thành công" : "✗ Có mục chưa đạt (xem chi tiết)";
           if (action === "verify") {
             const prog = await api("/api/progress");
             state.passed = new Set(prog.passed || []);
-            if (state.labData) renderTasks(state.labData);
             updateProgressBadges();
+            if (state.labData) showExercise(state.exIndex);
           }
           refreshStatus();
           refreshCluster();
@@ -545,7 +546,11 @@
 
     $("btn-setup").addEventListener("click", () => runAction("setup"));
     $("btn-verify").addEventListener("click", () => runAction("verify"));
-    $("btn-cleanup").addEventListener("click", () => runAction("cleanup"));
+    $("btn-cleanup").addEventListener("click", () => {
+      if (confirm("Kết thúc Lab: xóa dữ liệu lab, file backup, file đáp án của lab này và đưa cụm về trạng thái sạch. Tiếp tục?")) {
+        runAction("cleanup");
+      }
+    });
     $("btn-doctor").addEventListener("click", () => runAction("doctor"));
 
     $("btn-modal-close").addEventListener("click", closeModal);
@@ -553,17 +558,15 @@
     $("btn-refresh-cluster").addEventListener("click", refreshCluster);
 
     document.querySelectorAll(".tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((t) => {
-          t.classList.remove("active");
-          t.setAttribute("aria-selected", "false");
-        });
-        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-        tab.classList.add("active");
-        tab.setAttribute("aria-selected", "true");
-        $(`panel-${tab.dataset.tab}`).classList.add("active");
-        if (tab.dataset.tab === "cluster") refreshCluster();
-      });
+      tab.addEventListener("click", () => showTab(tab.dataset.tab));
+    });
+    $("btn-prev").addEventListener("click", () => {
+      showExercise(state.exIndex - 1);
+      showTab("knowledge");
+    });
+    $("btn-next").addEventListener("click", () => {
+      showExercise(state.exIndex + 1);
+      showTab("knowledge");
     });
 
     document.querySelectorAll(".term-quick .chip").forEach((chip) => {

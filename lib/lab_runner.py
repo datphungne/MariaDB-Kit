@@ -1,11 +1,12 @@
-"""Live setup, cleanup, doctor, and auto-grader for all 6 MariaDB-KIT labs."""
+"""Live setup, cleanup, doctor, and auto-grader for all MariaDB-KIT labs."""
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from typing import Callable
 
-from lib import db, progress
+from lib import db, nodes, ops_runner, progress
 
 Emit = Callable[[str], None]
 
@@ -56,38 +57,8 @@ def run_doctor(emit: Emit) -> bool:
 def run_cleanup(lab_id: int, emit: Emit) -> bool:
     emit(f"Cleaning up Lab {lab_id:02d} resources and answer files...")
     _reset_answers(lab_id)
-    if lab_id == 1:
-        db.execute_many_sql("primary", ["DROP DATABASE IF EXISTS lab01_app"])
-    elif lab_id == 2:
-        db.execute_many_sql(
-            "primary",
-            [
-                "DROP USER IF EXISTS 'grafana'@'%'",
-                "DROP USER IF EXISTS 'repl_lab'@'%'",
-                "DROP ROLE IF EXISTS sre_readonly",
-                "DROP ROLE IF EXISTS sre_writer",
-                "DROP DATABASE IF EXISTS lab02_mon",
-            ],
-        )
-    elif lab_id == 3:
-        db.execute_many_sql("primary", ["DROP DATABASE IF EXISTS lab03_perf"])
-    elif lab_id == 4:
-        db.execute_many_sql(
-            "primary",
-            [
-                "DROP DATABASE IF EXISTS lab04_ops",
-                "DROP DATABASE IF EXISTS lab04_ops_restored",
-            ],
-        )
-    elif lab_id == 5:
-        for rep in ("replica1", "replica2"):
-            try:
-                db.execute_many_sql(rep, ["STOP REPLICA", "RESET REPLICA ALL"])
-            except Exception:
-                pass
-        db.execute_many_sql("primary", ["DROP DATABASE IF EXISTS lab05_repl"])
-    elif lab_id == 6:
-        db.execute_many_sql("primary", ["DROP DATABASE IF EXISTS lab06_triage"])
+    ops_runner.close_sessions()
+    nodes.reset_cluster(emit)
     emit(f"Lab {lab_id:02d} cleaned up.")
     return True
 
@@ -95,6 +66,10 @@ def run_cleanup(lab_id: int, emit: Emit) -> bool:
 def run_setup(lab_id: int, emit: Emit) -> bool:
     emit(f"Preparing Lab {lab_id:02d}...")
     run_cleanup(lab_id, emit)
+
+    if lab_id in ops_runner.OPS_LABS:
+        ops_runner.setup(lab_id, emit)
+        return True
 
     if lab_id == 1:
         emit("  [OK] Lab 01 ready — Primary & Replicas online for architecture inspection.")
@@ -222,6 +197,10 @@ def run_setup(lab_id: int, emit: Emit) -> bool:
                     "STOP REPLICA",
                     "RESET REPLICA ALL",
                     "DROP DATABASE IF EXISTS lab05_repl",
+                    # The DROP above lands in the replica's own binlog; GTID replication
+                    # then refuses to start (error 1948). Forget all local GTID history.
+                    "RESET MASTER",
+                    "SET GLOBAL gtid_slave_pos = ''",
                     "SET GLOBAL read_only = ON",
                 ],
             )
@@ -263,6 +242,8 @@ def run_setup(lab_id: int, emit: Emit) -> bool:
             ],
         )
         # Seed stopped replica1 for exercise 6.3
+        nodes.start_replication("replica1")
+        nodes.wait_synced("replica1")
         db.execute_many_sql("replica1", ["STOP REPLICA"])
         emit("  [OK] Seeded lab06_triage (table missing PK + stopped Replica 1 for triage).")
         return True
@@ -406,11 +387,12 @@ def run_verify(lab_id: int, emit: Emit) -> list[dict]:
 
     elif lab_id == 4:
         bkp = _read_answer(4, "04-01-backup.sql")
-        ok1 = ("oncall_schedule" in bkp) and ("CHANGE MASTER TO" in bkp)
+        ok1 = all(t in bkp for t in ("CREATE TABLE `oncall_schedule`", "INSERT INTO `oncall_schedule`", "MASTER_LOG_FILE=", "Dump completed"))
         res.append(_check("4.1", ok1, "answers/04-01-backup.sql has oncall_schedule + CHANGE MASTER TO", emit))
 
         txt2 = _read_answer(4, "04-02-binlog.txt")
-        ok2 = ("mariadb-bin." in txt2) and ("-" in txt2)
+        logs = [r["Log_name"] for r in db.query_all("primary", "SHOW BINARY LOGS")]
+        ok2 = all(name in txt2 for name in logs) and bool(re.search(r"\b1-1-\d+\b", txt2))
         res.append(_check("4.2", ok2, "answers/04-02-binlog.txt captures SHOW BINARY LOGS & GTID", emit))
 
         try:
@@ -529,6 +511,9 @@ def run_verify(lab_id: int, emit: Emit) -> list[dict]:
         txt4 = _read_answer(6, "06-04-diag.txt")
         ok4 = ("mariadb-primary" in txt4) and ("mariadb-replica1" in txt4) and ("Slave_SQL_Running: Yes" in txt4)
         res.append(_check("6.4", ok4, "answers/06-04-diag.txt captures 3-node status & SHOW REPLICA STATUS", emit))
+
+    elif lab_id in ops_runner.OPS_LABS:
+        res += [_check(ex_id, ok, detail, emit) for ex_id, ok, detail in ops_runner.grade(lab_id)]
 
     passed = sum(1 for r in res if r["status"] == "PASS")
     emit(f"Result: {passed}/{len(res)} exercises passed.")

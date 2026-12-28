@@ -10,7 +10,6 @@
 <body>
   <header class="topbar">
     <div class="brand-group">
-      <button id="btn-drawer" class="icon-btn" title="Danh sách Lab" aria-label="Mở danh sách Lab">☰</button>
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
@@ -25,51 +24,43 @@
             </defs>
           </svg>
         </span>
-        <div>
-          <div class="brand-title">MariaDB-KIT <span class="brand-badge">12.3 LTS</span></div>
-          <div class="brand-sub" id="current-lab-label">Đang tải danh sách lab...</div>
-        </div>
+        <div class="brand-title">MariaDB <span>LAB</span></div>
+      </div>
+      <button id="btn-drawer" class="btn btn-soft" title="Danh sách Lab">☰ Lab library</button>
+      <div class="crumb">
+        <div class="crumb-top">MARIADB 12.3 LTS / <span id="lab-code">LAB 01</span></div>
+        <div class="crumb-title" id="current-lab-label">Đang tải danh sách lab...</div>
       </div>
     </div>
 
-    <div class="topbar-center">
+    <div class="topbar-actions">
       <span class="status-pill" id="cluster-pill">
         <span class="dot"></span>
         <span id="cluster-pill-text">Đang kiểm tra 3 nodes...</span>
       </span>
-      <span class="progress-pill" id="overall-progress">0 / 24 PASS</span>
-    </div>
-
-    <div class="topbar-actions">
-      <button class="btn btn-soft" id="btn-setup" title="Khởi tạo môi trường và dữ liệu mẫu cho Lab hiện tại">⚙ Setup Lab</button>
-      <button class="btn btn-primary" id="btn-verify" title="Chấm điểm tự động tất cả bài tập trong Lab hiện tại">✓ Verify</button>
-      <button class="btn btn-soft" id="btn-cleanup" title="Dọn dẹp đối tượng do Lab hiện tại tạo ra">↺ Cleanup</button>
-      <button class="btn btn-ghost" id="btn-doctor" title="Kiểm tra kết nối 3 node MariaDB">🩺 Doctor</button>
+      <span class="progress-pill" id="overall-progress">0 / 47 PASS</span>
+      <button class="btn btn-primary" id="btn-setup" title="Khởi tạo môi trường và dữ liệu mẫu cho Lab hiện tại">Setup Lab</button>
+      <button class="btn btn-ghost" id="btn-cleanup" title="Xóa dữ liệu lab, file backup, phiên treo và đưa 3 node về trạng thái sạch">Kết thúc Lab</button>
+      <details class="more">
+        <summary class="btn btn-ghost" aria-label="Thêm">⋯</summary>
+        <div class="more-menu"><button class="btn btn-soft" id="btn-doctor" title="Kiểm tra kết nối 3 node MariaDB">Doctor</button></div>
+      </details>
     </div>
   </header>
 
   <main class="workspace" id="workspace">
     <!-- Left pane: Knowledge / Mission / Cluster -->
     <section class="left-pane" id="left-pane">
-      <div class="lab-banner" id="lab-banner">
-        <div class="lab-banner-top">
-          <span class="lab-code" id="lab-code">LAB 01</span>
-          <span class="lab-focus-tag hidden" id="lab-focus-tag">★ Trọng tâm</span>
-          <span class="lab-pass-count" id="lab-pass-count">0/4 PASS</span>
-        </div>
-        <h1 class="lab-title" id="lab-title">...</h1>
-        <p class="lab-subtitle" id="lab-subtitle"></p>
-      </div>
-
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="tasks" role="tab" aria-selected="true">Bài tập (Tasks)</button>
-        <button class="tab" data-tab="knowledge" role="tab" aria-selected="false">Kiến thức</button>
+        <button class="tab active" data-tab="knowledge" role="tab" aria-selected="true">Kiến thức</button>
+        <button class="tab" data-tab="tasks" role="tab" aria-selected="false">Bài tập</button>
         <button class="tab" data-tab="cluster" role="tab" aria-selected="false">Cluster &amp; Repl</button>
+        <span class="lab-pass-count" id="lab-pass-count">0/4 PASS</span>
       </nav>
 
       <div class="pane-scroll">
-        <div class="tab-panel active" id="panel-tasks"></div>
-        <div class="tab-panel" id="panel-knowledge"></div>
+        <div class="tab-panel" id="panel-tasks"></div>
+        <div class="tab-panel active" id="panel-knowledge"></div>
         <div class="tab-panel" id="panel-cluster">
           <div class="cluster-toolbar">
             <span class="cluster-hint">Topology thực tế: <code>mariadb-primary</code> → <code>replica1</code> &amp; <code>replica2</code></span>
@@ -78,6 +69,13 @@
           <div id="cluster-cards" class="cluster-cards"></div>
         </div>
       </div>
+
+      <footer class="qnav">
+        <button class="btn btn-soft" id="btn-prev" aria-label="Bài trước">←</button>
+        <div class="qnav-list" id="qnav-list"></div>
+        <button class="btn btn-soft" id="btn-next">Tiếp →</button>
+        <button class="btn btn-primary" id="btn-verify" title="Chấm điểm tự động tất cả bài trong Lab">✓ Chấm bài</button>
+      </footer>
     </section>
 
     <!-- Draggable divider -->
@@ -88,15 +86,8 @@
       <div class="term-header">
         <div class="term-title">
           <span class="term-dot" id="term-dot"></span>
-          <span>Live Shell</span>
+          <span>Terminal</span>
           <span class="term-path" id="term-path">/workspace/answers/lab01</span>
-        </div>
-        <div class="term-quick">
-          <button class="chip" data-cmd="m-status" title="Xem nhanh trạng thái 3 node">m-status</button>
-          <button class="chip" data-cmd="m-pri -e 'SHOW DATABASES;'" title="Liệt kê DB trên Primary">Primary DBs</button>
-          <button class="chip" data-cmd="m-rep1 -e 'SHOW REPLICA STATUS\G' | egrep 'Running|Behind|Gtid|Delay|Error'" title="Kiểm tra Replica 1">Repl 1</button>
-          <button class="chip" data-cmd="m-rep2 -e 'SHOW REPLICA STATUS\G' | egrep 'Running|Behind|Gtid|Delay|Error'" title="Kiểm tra Replica 2">Repl 2</button>
-          <button class="chip" data-cmd="m-pri -e 'SHOW PROCESSLIST;'" title="Xem các truy vấn đang chạy">Processlist</button>
         </div>
         <div class="term-controls">
           <button class="icon-btn small" id="btn-font-dec" title="Giảm cỡ chữ">A-</button>
@@ -107,6 +98,16 @@
         </div>
       </div>
       <div class="term-body" id="terminal-container"></div>
+      <div class="term-footer">
+        <span class="term-footer-label">LỆNH NHANH</span>
+        <div class="term-quick">
+          <button class="chip" data-cmd="m-status" title="Xem nhanh trạng thái 3 node">m-status</button>
+          <button class="chip" data-cmd="m-pri -e 'SHOW DATABASES;'" title="Liệt kê DB trên Primary">Primary DBs</button>
+          <button class="chip" data-cmd="m-rep1 -e 'SHOW REPLICA STATUS\G' | egrep 'Running|Behind|Gtid|Delay|Error'" title="Kiểm tra Replica 1">Repl 1</button>
+          <button class="chip" data-cmd="m-rep2 -e 'SHOW REPLICA STATUS\G' | egrep 'Running|Behind|Gtid|Delay|Error'" title="Kiểm tra Replica 2">Repl 2</button>
+          <button class="chip" data-cmd="m-pri -e 'SHOW PROCESSLIST;'" title="Xem các truy vấn đang chạy">Processlist</button>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -116,7 +117,7 @@
     <div class="drawer-header">
       <div>
         <div class="drawer-title">Lộ trình thực hành MariaDB</div>
-        <div class="drawer-sub">6 Labs · 24 Bài tập tự động chấm điểm</div>
+        <div class="drawer-sub">11 Labs · 47 Bài tập tự động chấm điểm</div>
       </div>
       <button class="icon-btn" id="btn-drawer-close" aria-label="Đóng">✕</button>
     </div>

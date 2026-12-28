@@ -1,7 +1,7 @@
 FROM python:3.12-slim-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      bash bash-completion ca-certificates curl mariadb-client vim-tiny less procps \
+      bash bash-completion ca-certificates curl mariadb-client openssh-client sshpass vim-tiny less procps \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

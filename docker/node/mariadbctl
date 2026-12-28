@@ -1,0 +1,50 @@
+#!/bin/bash
+# Small stand-in for "systemctl ... mariadb" on a lab node.
+usage() { echo "usage: mariadbctl start|stop|restart|status|log|reset" >&2; exit 2; }
+running() { pgrep -x mariadbd >/dev/null; }
+initialized() { [ -d /var/lib/mysql/mysql ]; }
+
+wait_up() {
+  for _ in $(seq 1 90); do
+    mariadb-admin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1 && { echo "mariadb: active (running)"; return 0; }
+    sleep 1
+    if [ "$(cat /run/dbctl/want)" = stop ]; then break; fi
+  done
+  echo "mariadb: failed to start. Last log lines:" >&2
+  tail -n 15 /var/log/mariadb/error.log >&2
+  return 1
+}
+
+do_stop() {
+  echo stop > /run/dbctl/want
+  for _ in $(seq 1 90); do
+    running || { echo "mariadb: inactive (stopped)"; return 0; }
+    sleep 1
+  done
+  echo "mariadb: still running after 90s" >&2
+  return 1
+}
+
+do_start() {
+  running && { echo "mariadb: already running"; return 0; }
+  if ! initialized; then
+    echo "mariadb: datadir /var/lib/mysql chưa có dữ liệu — hãy restore (mariadb-backup --copy-back) trước." >&2
+    return 1
+  fi
+  echo start > /run/dbctl/want
+  wait_up
+}
+
+case "${1:-}" in
+  start) do_start ;;
+  stop) do_stop ;;
+  restart) do_stop && do_start ;;
+  status) if running; then echo "mariadb: active (running)"; else echo "mariadb: inactive"; exit 3; fi ;;
+  log) tail -n "${2:-40}" /var/log/mariadb/error.log ;;
+  reset) # lab reset: drop learner overrides, then start again (re-initialising an empty datadir)
+    do_stop || exit 1
+    rm -f /etc/mysql/conf.d/zz-*.cnf
+    echo start > /run/dbctl/want
+    wait_up ;;
+  *) usage ;;
+esac

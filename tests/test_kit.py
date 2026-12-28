@@ -16,16 +16,17 @@ from lib import labs_data, progress
 
 
 class TestCatalogAndAssets(unittest.TestCase):
-    def test_six_labs_and_twenty_four_exercises(self):
-        self.assertEqual(labs_data.MAX_LAB, 6)
-        self.assertEqual(len(labs_data.LABS), 6)
+    def test_catalog_has_every_lab_and_exercise(self):
+        self.assertEqual(labs_data.MAX_LAB, 11)
+        self.assertEqual(len(labs_data.LABS), 11)
         total = 0
         seen_ids = set()
         for idx, lab in enumerate(labs_data.LABS, start=1):
             self.assertEqual(lab["id"], idx)
             self.assertTrue(lab["title"])
             self.assertTrue(lab["subtitle"])
-            self.assertEqual(len(lab["exercises"]), 4, f"Lab {idx} should have 4 exercises")
+            expected = 7 if idx == 8 else 4  # backup & restore goes deeper
+            self.assertEqual(len(lab["exercises"]), expected, f"Lab {idx}")
             for ex in lab["exercises"]:
                 total += 1
                 self.assertNotIn(ex["id"], seen_ids)
@@ -40,15 +41,15 @@ class TestCatalogAndAssets(unittest.TestCase):
                         str(doc.get("url", "")).startswith("https://mariadb.com/docs/"),
                         f"{ex['id']} docs must cite official mariadb.com/docs: {doc}",
                     )
-        self.assertEqual(total, 24)
+        self.assertEqual(total, 47)
 
     def test_lab5_marked_as_focus(self):
         lab5 = labs_data.get_lab(5)
         self.assertTrue(lab5["focus"])
         summary = labs_data.catalog_summary()
-        self.assertEqual(summary["totalLabs"], 6)
-        self.assertEqual(summary["totalExercises"], 24)
-        self.assertEqual(len(summary["labs"]), 6)
+        self.assertEqual(summary["totalLabs"], 11)
+        self.assertEqual(summary["totalExercises"], 47)
+        self.assertEqual(len(summary["labs"]), 11)
         self.assertEqual(summary["labs"][4]["code"], "LAB 05")
         self.assertTrue(summary["labs"][4]["focus"])
 
@@ -107,6 +108,39 @@ class TestProgressPersistence(unittest.TestCase):
                 self.assertEqual(progress.load(), ["1.1", "1.2", "5.1"])
 
 
+@unittest.skipUnless(importlib.util.find_spec("pymysql"), "pymysql not installed in host Python")
+class TestReplicationLabSetup(unittest.TestCase):
+    def test_replicas_start_without_local_transactions(self):
+        """Anything a replica writes itself during setup makes GTID replication fail (error 1948)."""
+        from lib import lab_runner
+
+        with mock.patch.object(lab_runner.db, "execute_many_sql") as run, \
+                mock.patch.object(lab_runner.nodes, "reset_cluster"):
+            self.assertTrue(lab_runner.run_setup(5, lambda line: None))
+        for node in ("replica1", "replica2"):
+            sql = [statement for call in run.call_args_list if call.args[0] == node for statement in call.args[1]]
+            last_write = max(i for i, statement in enumerate(sql) if statement.startswith("DROP"))
+            self.assertIn("RESET MASTER", sql[last_write:])
+            self.assertIn("SET GLOBAL gtid_slave_pos = ''", sql[last_write:])
+
+
+@unittest.skipUnless(importlib.util.find_spec("pymysql"), "pymysql required")
+class TestBackupGrading(unittest.TestCase):
+    def test_backups_prepared_by_mariadb_12_3_are_accepted(self):
+        import tempfile
+        from lib import ops_runner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, kind, start in (("full", "log-applied", 0), ("inc1", "incremental", 100)):
+                (root / name).mkdir()
+                (root / name / "mariadb_backup_checkpoints").write_text(
+                    f"backup_type = {kind}\nfrom_lsn = {start}\nto_lsn = 200\n")
+            with mock.patch.object(ops_runner, "BACKUP", root):
+                self.assertTrue(ops_runner._g81()[0])
+                self.assertTrue(ops_runner._g83()[0])
+
+
 HAS_FASTAPI = (
     importlib.util.find_spec("fastapi") is not None
     and importlib.util.find_spec("httpx") is not None
@@ -132,15 +166,15 @@ class TestWebServerContract(unittest.TestCase):
 
         c = self.client.get("/api/curriculum")
         self.assertEqual(c.status_code, 200)
-        self.assertEqual(len(c.json()), 6)
+        self.assertEqual(len(c.json()["labs"]), 11)
 
     def test_lab_endpoints_and_bounds(self):
-        for lab_id in range(1, 7):
+        for lab_id in range(1, 12):
             r = self.client.get(f"/api/lab/{lab_id}")
             self.assertEqual(r.status_code, 200)
             body = r.json()
             self.assertEqual(body["id"], lab_id)
-            self.assertEqual(len(body["exercises"]), 4)
+            self.assertEqual(len(body["exercises"]), 7 if lab_id == 8 else 4)
         self.assertEqual(self.client.get("/api/lab/0").status_code, 400)
         self.assertEqual(self.client.get("/api/lab/99").status_code, 400)
 

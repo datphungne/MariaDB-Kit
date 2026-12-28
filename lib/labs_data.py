@@ -1,5 +1,5 @@
 """
-6 Labs · 24 Exercises cho MariaDB-KIT (MariaDB 12.3 LTS + Replication + SRE Monitoring).
+11 Labs · 47 Exercises cho MariaDB-KIT (MariaDB 12.3 LTS + Replication + SRE Monitoring).
 Mỗi bài tập có:
   - knowledge (tiếng Việt: khái niệm, lệnh mẫu, lỗi hay gặp)
   - mission (đề bài rõ ràng)
@@ -11,6 +11,8 @@ Mỗi bài tập có:
 from __future__ import annotations
 
 from typing import Any
+
+from lib.ops_labs import OPS_LABS
 
 LABS: list[dict[str, Any]] = [
     # ------------------------------------------------------------------
@@ -839,6 +841,8 @@ Luôn thu thập bằng chứng (`SHOW FULL PROCESSLIST`, `SHOW REPLICA STATUS\\
         ],
     },
 ]
+
+LABS += OPS_LABS
 
 MAX_LAB = len(LABS)
 

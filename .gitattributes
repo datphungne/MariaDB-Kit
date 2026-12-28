@@ -2,4 +2,5 @@
 *.sh text eol=lf
 *.bashrc text eol=lf
 *.cnf text eol=lf
+docker/node/* text eol=lf
 Dockerfile text eol=lf

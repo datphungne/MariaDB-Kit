@@ -1,46 +1,52 @@
 name: mariadb-kit
 services:
   mariadb-primary:
-    image: mariadb:12.3
+    image: mariadb-kit-node:local
+    build: ./docker/node
     container_name: mariadb-kit-primary
     environment:
       MARIADB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
     volumes:
       - ./docker/conf/primary.cnf:/etc/mysql/conf.d/99-lab.cnf:ro
       - primary_data:/var/lib/mysql
+      - backup:/backup
     networks: [mariadb-lab]
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      test: ["CMD", "mariadb-admin", "--protocol=tcp", "-h", "127.0.0.1", "ping"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   mariadb-replica1:
-    image: mariadb:12.3
+    image: mariadb-kit-node:local
+    build: ./docker/node
     container_name: mariadb-kit-replica1
     environment:
       MARIADB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
     volumes:
       - ./docker/conf/replica1.cnf:/etc/mysql/conf.d/99-lab.cnf:ro
       - replica1_data:/var/lib/mysql
+      - backup:/backup
     networks: [mariadb-lab]
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      test: ["CMD", "mariadb-admin", "--protocol=tcp", "-h", "127.0.0.1", "ping"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   mariadb-replica2:
-    image: mariadb:12.3
+    image: mariadb-kit-node:local
+    build: ./docker/node
     container_name: mariadb-kit-replica2
     environment:
       MARIADB_ROOT_PASSWORD: ${LAB_ROOT_PASSWORD:-labroot}
     volumes:
       - ./docker/conf/replica2.cnf:/etc/mysql/conf.d/99-lab.cnf:ro
       - replica2_data:/var/lib/mysql
+      - backup:/backup
     networks: [mariadb-lab]
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      test: ["CMD", "mariadb-admin", "--protocol=tcp", "-h", "127.0.0.1", "ping"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -58,14 +64,15 @@ services:
       REPLICA2_HOST: mariadb-replica2
     volumes:
       - answers:/workspace/answers
+      - backup:/backup
     networks: [mariadb-lab]
     depends_on:
       mariadb-primary:
-        condition: service_healthy
+        condition: service_started
       mariadb-replica1:
-        condition: service_healthy
+        condition: service_started
       mariadb-replica2:
-        condition: service_healthy
+        condition: service_started
     init: true
     stop_grace_period: 10s
     healthcheck:
@@ -87,3 +94,5 @@ volumes:
     name: mariadb-kit-replica2-data
   answers:
     name: mariadb-kit-answers
+  backup:
+    name: mariadb-kit-backup
